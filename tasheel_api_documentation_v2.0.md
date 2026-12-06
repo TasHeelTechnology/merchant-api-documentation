@@ -1206,7 +1206,7 @@ A payment can stay `pending` for a short time when the bank or the payment gatew
 
 ### 6.2 Webhook and return URL
 
-* **Webhook:** when a payment becomes final, Tasheel sends `POST` to your `callback_url` with `{"txnId": "<payment_track>", "status": true}` for a successful payment, or `"status": false` for a failed one. No webhook is sent while a payment is still pending. Reply `200` quickly, then call Get Status to confirm.
+* **Webhook:** when a payment becomes final, Tasheel sends `POST` to your webhook URL: the `callback_url` sent in Create Cart for that cart if you sent one, otherwise the Call back URL in your Integration Settings. `callback_url` is optional; if neither URL is set, no webhook is sent and the payment is not affected. The request is signed the same way for either URL (`X-Timestamp` and `X-Signature`; see the Merchant API guide, section 7). The body is `{"txnId": "<payment_track>", "status": true}` for a successful payment, or `"status": false` for a failed one. No webhook is sent while a payment is still pending. Reply `200` quickly, then call Get Status to confirm.
 * **Return URL:** after a gateway page (`PAYMENT_ACTION_REQUIRED` or `PAYMENT_FALLBACK_INITIALIZED`), the customer is sent to your `cart_return_url` with `?txnId=<payment_track>&status=true|false`. `status=false` can also mean the payment was still being verified when the customer returned. Always confirm with Get Status.
 
 ## 7. BRS Booking Status
