@@ -13,7 +13,7 @@ This document explains how to:
 ### 2. [User Authorization API](./tasheel_api_documentation_v2.0.md)
 This document focuses on:
 - Authorizing users to complete payments directly from the merchant platform.
-- Handling user authentication and authorization flows using OTP-based verification.
+- Handling user authentication and authorization flows using OTP-based verification (OTP sent by WhatsApp, with resend by SMS or WhatsApp).
 - Managing secure payment processes, including listing saved cards, setting defaults, and confirming payments.
 
 ### 3. [PDF versions](./pdf-versions/README.md)
