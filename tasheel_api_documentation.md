@@ -366,7 +366,8 @@ POST /checkout/cart
   - `description` (optional): A string describing the product. Maximum length is 255 characters.
 - `totalAmount` (required): A numeric value representing the total amount. Minimum value is 0.
 - `referenceCode` (optional): A string representing the reference code. Maximum length is 255 characters.
-- `cartValidity` (optional): A string representing the cart validity in `HH:mm` format.
+- `cartValidity` (optional): How long the customer has to confirm and pay the down payment, in `HH:mm` format (two-digit hours, minutes `00`–`59`). Allowed range is `00:01` (1 minute) to `48:00` (2 days). Defaults to `01:00` (60 minutes) when not sent. A value outside the range, such as `00:00` or `48:01`, is rejected with `422 VALIDATION_FAILED`.
+- `callback_url` (optional): The URL that receives the payment webhook for **this cart**. Must be a valid `http://` or `https://` URL, maximum 1000 characters. When sent, it is used instead of the Call back URL in the merchant's Integration Settings. When not sent, the Integration Settings Call back URL is used. See [7. Webhooks](#7-webhooks).
 - `service_fee_pass_to_customer` (optional): A boolean indicates whether the service fee is passed to the customer (true) or absorbed by the merchant (false).
 
 **Sample Request:**
@@ -382,7 +383,7 @@ POST /checkout/cart
   "totalAmount": 150,
   "referenceCode": "tasheel123-ORD98765",
   "cartValidity": "02:00", // Maximum time the user can confirm and pay the downpayment. Minimum is "00:01" (1 minute) and maximum is "48:00" (2 days).
-  "callback_url": "https://merchant.com/webhook",
+  "callback_url": "https://merchant.com/webhook", // Optional. Webhook URL for this cart; overrides the Integration Settings Call back URL.
   "service_fee_pass_to_customer": true
 }
 ```
@@ -401,6 +402,8 @@ POST /checkout/cart
 ```
 
 **Expected Error Response (422 - Invalid `cartValidity` format):**
+
+Returned when `cartValidity` is not `HH:mm`, for example `1:00`, `01:60` or `abc`.
 ```json
 {
   "status": "error",
@@ -409,6 +412,38 @@ POST /checkout/cart
   "errors": {
     "cartValidity": [
       "The cart validity format is invalid."
+    ]
+  }
+}
+```
+
+**Expected Error Response (422 - `cartValidity` out of range):**
+
+Returned when `cartValidity` is below `00:01` or above `48:00`, for example `00:00`, `48:01` or `72:00`.
+```json
+{
+  "status": "error",
+  "code": "VALIDATION_FAILED",
+  "message": "Validation failed",
+  "errors": {
+    "cartValidity": [
+      "The cartValidity must be between 00:01 and 48:00."
+    ]
+  }
+}
+```
+
+**Expected Error Response (422 - Invalid `callback_url`):**
+
+Returned when `callback_url` is not a valid `http://` or `https://` URL (for example `ftp://merchant.com/webhook` or `merchant.com/webhook`), or is longer than 1000 characters.
+```json
+{
+  "status": "error",
+  "code": "VALIDATION_FAILED",
+  "message": "Validation failed",
+  "errors": {
+    "callback_url": [
+      "The callback url format is invalid."
     ]
   }
 }
@@ -566,7 +601,27 @@ Content-Type: application/json
 ---
 
 ## 7. Webhooks
-Merchant sets `callback_url` in Create Cart request. Tasheel sends POST:
+When a payment for a cart becomes final, Tasheel sends a `POST` request to the merchant's webhook URL.
+
+**Which URL receives the webhook:**
+
+1. The `callback_url` sent in the Create Cart request for that cart, if one was sent.
+2. Otherwise, the Call back URL set in the merchant's Integration Settings.
+
+This applies to both successful (`status: true`) and failed (`status: false`) payments. A per-cart `callback_url` lets one merchant account send each cart's result to a different endpoint.
+
+`callback_url` is optional. If you don't send it, nothing changes: the webhook goes to your Integration Settings Call back URL, as before.
+
+**If neither URL is set:** no webhook is sent. The payment and the cart are not affected. As before, if a Redirect URL is set in Integration Settings (see [section 10](#10-setting-redirect-url-after-successful-payment)), Tasheel calls it from its server with `GET ?txnId=<payment_track>&status=true|false`. Use Get Status to confirm the result.
+
+**Signature:** the webhook is signed the same way whichever URL receives it. If a hash key is set in Integration Settings, the request includes:
+
+- `X-Timestamp`: Unix timestamp (seconds) when the webhook was sent.
+- `X-Signature`: HMAC-SHA256 of `X-Timestamp` followed by `txnId` (no separator), using the hash key.
+
+If you use a hash key, check `X-Signature` to confirm the webhook came from Tasheel.
+
+**Body:**
 ```json
 {
   "txnId": "TXN123456",
