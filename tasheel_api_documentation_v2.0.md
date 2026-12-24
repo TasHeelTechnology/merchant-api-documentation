@@ -42,18 +42,26 @@ Accept: application/json
   "status" : "success",
   "code" : "OTP_SENT",
   "message": "OTP sent successfully",
-  "otp_id": 98
+  "otp_id": 98,
+  "channel": "whatsapp"
 }
 ```
 
+#### OTP Delivery Channel
+
+* The first OTP is always sent to the user's mobile by **WhatsApp**.
+* This endpoint has no parameter for choosing the channel.
+* The `channel` field in the response tells you which channel the OTP was sent through. For this endpoint it is always `"whatsapp"`.
+* If the user does not receive the WhatsApp message, or prefers SMS, send the **same OTP** by SMS with [2.3 Resend OTP](#23-resend-otp-sms-or-whatsapp) and `"via": "sms"`. The `otp_id` does not change, so verification works the same way.
+
 #### OTP Cooldown Behaviour
 
-To prevent OTP abuse and SMS flooding, the system enforces a cooldown period.
+To prevent OTP abuse and message flooding, the system enforces a cooldown period.
 
 - Only **one OTP can be generated within a 2-minute window**.
 - If another request is made during this cooldown period, the API **will not generate a new OTP**.
 - Instead, the API returns the **existing OTP session**.
-- The **remaining wait time is provided inside the `message` field** of the response.
+- The **remaining wait time is provided in the `cooldown` field** (in seconds) and also in the `message` text.
 
 The merchant should **reuse the returned `otp_id`** when calling the OTP verification endpoint.
 
@@ -64,7 +72,9 @@ The merchant should **reuse the returned `otp_id`** when calling the OTP verific
   "status" : "success",
   "code" : "OTP_ALREADY_SENT",
   "message": "OTP already sent. Please wait 101 seconds before requesting again.",
+  "cooldown": 101,
   "otp_id": 688,
+  "channel": "whatsapp",
   "expires_at": "2026-03-08T06:16:14.000000Z"
 }
 ```
@@ -76,11 +86,12 @@ The merchant should **reuse the returned `otp_id`** when calling the OTP verific
 * A new OTP is not generated during cooldown.
 * The previously issued OTP remains valid until expires_at.
 * Merchants should proceed with /merchant/temp-auth/verify using the same otp_id.
+* `channel` is the channel the existing OTP was first sent through (always `"whatsapp"`). To send that OTP by SMS instead, use [2.3 Resend OTP](#23-resend-otp-sms-or-whatsapp). Calling this endpoint again does not switch the channel.
 
 ---
 ## Expected Error Responses
 
-**400 – Validation Error**
+**422 – Validation Error**
 Occurs when required fields are missing or invalid.
 
 ```json
@@ -106,7 +117,7 @@ Occurs when required fields are missing or invalid.
     "code": "NOT_FOUND",
     "message": "No user found for this mobile",
     "errors": {
-        "not_found": [
+        "NOT_FOUND": [
             "User not found for this mobile"
         ]
     }
@@ -142,6 +153,23 @@ Occurs when required fields are missing or invalid.
     "errors": {
         "OTP_CREATION_FAILED": [
             "OTP creation failed"
+        ]
+    }
+}
+```
+
+---
+
+**500 – OTP Sending Failure**
+
+```json
+{
+    "status": "error",
+    "code": "FAILED_TO_SEND_OTP",
+    "message": "Failed to send OTP. Please try again.",
+    "errors": {
+        "FAILED_TO_SEND_OTP": [
+            "Failed to send OTP."
         ]
     }
 }
@@ -198,7 +226,7 @@ For security purposes, OTP verification attempts are restricted.
 
 ## Expected Error Responses
 
-**400 – Validation Error**
+**422 – Validation Error**
 
 ```json
 {
@@ -309,9 +337,6 @@ For security purposes, OTP verification attempts are restricted.
     "code": "INVALID_OTP",
     "message": "Wrong OTP entered.",
     "errors": {
-        "INVALID_OTP": [
-            "Wrong OTP entered."
-        ],
         "remaining_attempts": [
             1
         ]
@@ -390,6 +415,135 @@ For security purposes, OTP verification attempts are restricted.
 
 ---
 
+### 2.3 Resend OTP (SMS or WhatsApp)
+
+```
+POST /merchant/temp-auth/resend
+```
+
+Sends the **same OTP** again for an existing OTP session, through the channel you choose. Use it to offer the user a "Send code by SMS" option when the WhatsApp message from [2.1](#21-request-otp-user-consent-initiation) has not arrived, or to send the WhatsApp message again.
+
+**Headers:**
+```
+Content-Type: application/json
+Accept: application/json
+```
+**Body:**
+
+```json
+{
+  "merchant_uuid": "84b5edc9-766d-4fcc-9eef-dadcc5a7c6c7",
+  "mobile": "9689378439758",
+  "otp_id": 98,
+  "via": "sms"
+}
+```
+
+| Field | Required | Description |
+|---|---|---|
+| `merchant_uuid` | Yes | Same value used in 2.1. |
+| `mobile` | Yes | Same mobile used in 2.1. |
+| `otp_id` | Yes | The `otp_id` returned by 2.1. |
+| `via` | Yes | Delivery channel: `"sms"` or `"whatsapp"`. |
+
+**Response (example):**
+
+```json
+{
+  "status": "success",
+  "code": "OTP_RESENT",
+  "message": "OTP sent successfully",
+  "otp_id": 98,
+  "delivery_attempt_id": 1534,
+  "channel": "sms",
+  "delivery_status": "sent"
+}
+```
+
+* `channel` is the channel this resend used (matches `via`).
+* `delivery_status` is `"sent"` or `"queued"` (accepted by the provider, delivery pending).
+* The OTP code and `otp_id` do not change, and its expiry is **not** extended. Continue with [2.2 Verify OTP](#22-verify-otp--issue-temporary-access-token) using the same `otp_id`.
+
+**Rules:**
+
+* A resend is allowed **60 seconds** after the last send of this OTP (the first WhatsApp message or an earlier resend).
+* The OTP must still be active: not verified yet and not expired. Otherwise, start again with 2.1.
+
+## Expected Error Responses
+
+**422 – Channel Missing or Invalid**
+
+```json
+{
+    "status": "error",
+    "code": "OTP_CHANNEL_REQUIRED",
+    "message": "Use via=sms or via=whatsapp to resend OTP.",
+    "errors": {
+        "via": [
+            "The via field is required and must be sms or whatsapp."
+        ]
+    }
+}
+```
+
+---
+
+**422 – Resend Not Available (cooldown, OTP expired or already verified)**
+
+```json
+{
+    "status": "error",
+    "code": "OTP_RESEND_UNAVAILABLE",
+    "message": "OTP resend is not available",
+    "errors": {
+        "resend": [
+            "Please try OTP resend after 42 seconds."
+        ]
+    }
+}
+```
+
+---
+
+**422 – Validation Error**
+
+```json
+{
+    "status": "error",
+    "code": "VALIDATION_FAILED",
+    "message": "Validation failed",
+    "errors": {
+        "otp_id": [
+            "The otp id field is required."
+        ]
+    }
+}
+```
+
+---
+
+**404 – User Not Found** – `code: "NOT_FOUND"` (same shape as 2.1).
+
+**404 – Invalid OTP Session** – `code: "INVALID_SESSION"` (same shape as 2.2).
+
+**403 – Merchant Mismatch** – `code: "MERCHANT_MISMATCH"` (same shape as 2.2).
+
+---
+
+**502 – Delivery Failed**
+
+```json
+{
+    "status": "error",
+    "code": "OTP_RESEND_FAILED",
+    "message": "OTP could not be sent. Please try again later.",
+    "delivery_attempt_id": 1535,
+    "channel": "sms"
+}
+```
+
+---
+
 ## 3. Base URL & Environment
 
 Example environments:
@@ -414,16 +568,16 @@ The assisted checkout flow applies the following restrictions.
 * Only **one OTP can be generated within a 2-minute cooldown period**.
 * If another request is made during the cooldown window, the API returns the **existing OTP session** instead of generating a new OTP.
 
+### OTP Resend
+
+* The same OTP can be resent by SMS or WhatsApp **60 seconds** after its last send.
+* Resending does not extend the OTP's expiry.
+
 ### OTP Verification
 
 * Each OTP session allows a maximum of **2 incorrect attempts**.
 * If the attempt limit is reached, the OTP session becomes invalid and a new OTP must be requested.
 
-
-### OTP Request
-
-* Only **one OTP can be generated within a 2-minute cooldown period**.
-* If another request is made during the cooldown window, the API returns the **existing OTP session** instead of generating a new OTP.
 
 ## 5. Temporary Access Token
 
